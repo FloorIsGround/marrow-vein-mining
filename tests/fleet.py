@@ -754,7 +754,9 @@ def chunks(s):
         s.cmd(f"fill {x} -59 -3 {x + 47} -59 -3 diamond_ore")
     s.cmd("tp @p 0.5 -60 0.5 180 0")
     s.cmd("gamemode survival @p")
-    s.equip()
+    # A test-only level of five gives a budget of 250, longer than the vein.
+    # This exercises unloaded chunks with an otherwise default server.
+    s.equip(PICK.replace(":1}", ":5}"))
     for _ in range(12):
         s.wait(40)
     s.check("FAR_UNLOADED", "if loaded 0 -59 -3 unless loaded 239 -59 -3")
@@ -1051,9 +1053,8 @@ def main():
         if o.suite == "probe":
             for check in ["READY", "VETO_EXTRA", "ROTATE", "REPLACE_HAND"]:
                 args.extend(["--expect-log", "VM_PROBE_" + check])
-        elif o.suite in ("policy", "base", "key", "limits", "speed", "chunks"):
-            config = "limits" if o.suite == "chunks" else o.suite
-            cfg = ROOT / "tests" / "config" / (config + ".bcfg")
+        elif o.suite in ("policy", "base", "key", "limits", "speed"):
+            cfg = ROOT / "tests" / "config" / (o.suite + ".bcfg")
             args.extend(["--mod-config", str(cfg) + "=vein-mining.bcfg"])
         s.save(out, args)
     (out / "invocation.json").write_text(json.dumps(args, indent=2) + "\n")

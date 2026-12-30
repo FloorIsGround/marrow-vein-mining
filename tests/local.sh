@@ -2,8 +2,8 @@
 # Run a clean single-player scenario without a Fleet installation.
 set -euo pipefail
 umask 077
-if [[ $# != 3 || ! $1 =~ ^(behavior|library|table)$ ]]; then
-    echo "Usage: bash tests/local.sh {behavior|library|table} /path/to/vein-mining.clot /new/output" >&2
+if [[ $# != 3 || ! $1 =~ ^(behavior|library|table|chunks)$ ]]; then
+    echo "Usage: bash tests/local.sh {behavior|library|table|chunks} /path/to/vein-mining.clot /new/output" >&2
     exit 2
 fi
 : "${MARROW_RUNTIME:?Set MARROW_RUNTIME to the Marrow 0.3.26 installation directory}"

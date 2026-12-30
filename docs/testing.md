@@ -63,7 +63,7 @@ On Linux you can run the core checks without Fleet. Use the environment from the
 
 ```bash
 export MARROW_RUNTIME="$runtime"
-for suite in behavior library table; do
+for suite in behavior library table chunks; do
     bash tests/local.sh "$suite" "$work/candidate/vein-mining.clot" "$work/local-$suite"
 done
 ```
@@ -102,7 +102,9 @@ When given the unpacked layers, Fleet builds for each target. To test the exact 
 | `gallery` | Real two-level anvil application followed by a single survival dig. Requires all 17 ore cells gone, 17 wear, three iron neighbors intact and an unchanged stone border. |
 | `anvil` | A native close-up using the game's own GUI scale 4 at 1920 × 1080. |
 
-The `chunks` scenario sets the view and simulation distances to five chunks and checks that the far chunk unloaded before the swing. The `multiplayer` scenario requires independent focus for each client. If a shared X11 display gives only one miner focus, use `--render software` on a compatible Linux host. The verifier accepts a failed Vulkan probe in this mode only when the log confirms no Vulkan devices and a successful OpenGL fallback.
+Use a Linux Fleet client for `base`, `key`, `policy`, `speed` and `limits`. These suites stage a config file, which the Windows single-player launcher currently clears. The separate `online` suite stages the config for a dedicated server and both clients.
+
+The `chunks` scenario sets the view and simulation distances to five chunks and checks that the far chunk unloaded before the swing. A command supplies level V for this one test, so the budget exceeds the entire vein. The `multiplayer` scenario requires independent focus for each client. If a shared X11 display gives only one miner focus, use `--render software` on a compatible Linux host. The verifier accepts a failed Vulkan probe in this mode only when the log confirms no Vulkan devices and a successful OpenGL fallback.
 
 The table, library and key scenarios use Fleet's default 1280 × 720 client at GUI scale 2. Run the library check with this mod alone. Changing the enchantment pool or loot table can change which book the seed generates. The gallery scenarios request a 1920 × 1080 multiplayer client. To check binding persistence manually, bind a key in the disposable profile, exit normally, restart the same profile and check Controls before resetting. Confirm the tooltip and optional action-bar instruction show the assigned key.
 
