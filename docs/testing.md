@@ -19,7 +19,7 @@ bash tools/blood.sh
 python3 tools/package.py "$work/candidate"
 ```
 
-Adjust the paths to your installation. The Blood script copies the required SDK packages into a temporary workspace, then runs check, lint and tests. The Python script validates the actual mod with strict wiring, sandbox, texture and animation checks. It verifies the upstream license texts, reruns the tests, uses `marrow pack --no-shrink` and checks the ZIP entries against source bytes. If `b3sum` is present, it independently checks both BLAKE3 hashes.
+Adjust the paths to your installation. The Blood script copies the required SDK packages into a temporary workspace, then runs check, lint and tests. The Python script validates the actual mod with strict wiring, sandbox, texture and animation checks. It verifies the `LICENSE` and `NOTICE` files, reruns the tests, uses `marrow pack --no-shrink` and checks the ZIP entries against source bytes. If `b3sum` is present, it independently checks both BLAKE3 hashes.
 
 - `candidate/layers/` contains the editable code archive and hash-named data and assets ZIP.
 - `candidate/summary.json` records file sizes, BLAKE3 and SHA-256 digests, test count and content identifiers.
@@ -43,7 +43,7 @@ marrow fuse mod --mc 26.4.1 --compile --release --no-export-content --sandbox --
 marrow inspect original.clot --content --json
 ```
 
-Edit the Blood files and JSON in `mod/`. If you change the content declarations, remove the generated `mod/content.mcnt` before exporting them again. Use `marrow pack mod --no-shrink -o layers` and rebuild the new layers as above. Keep all five license and notice files. Use a separate local profile for the modified build. The repository also supplies test sources, a fixture and scripts omitted from the runtime archives.
+Edit the Blood files and JSON in `mod/`. If you change the content declarations, remove the generated `mod/content.mcnt` before exporting them again. Use `marrow pack mod --no-shrink -o layers` and rebuild the new layers as above. Keep `LICENSE` and `NOTICE` in both the repository root and `mod/`. Use a separate local profile for the modified build. The repository also supplies test sources, a fixture and scripts omitted from the runtime archives.
 
 ## Reproduce the original observations
 
