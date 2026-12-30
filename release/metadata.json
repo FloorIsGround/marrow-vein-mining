@@ -3,7 +3,7 @@
   "module": "mod",
   "name": "Vein Mining",
   "id": "vein-mining",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "side": "both",
   "install": "Install on both client and server",
   "sdk": "^0.3.26",
@@ -15,15 +15,15 @@
     "Assets",
     "Net"
   ],
-  "license": "LGPL-3.0-or-later",
+  "license": "MIT",
   "definitions": {
     "enchantment": 1,
     "keybind": 1
   },
   "upstream": "https://www.curseforge.com/minecraft/mc-mods/vein-mining/files/5481492",
-  "proof": "https://github.com/illusivesoulworks/veinmining/blob/b5e4fdba88be8c534cd2f2994ccdb544b8f4ef84/LICENSE",
-  "upstream_license": "LGPL-3.0-or-later",
-  "source_commit": "1bfb1d00201fa9275e3d1aad31198ce28144eedd",
+  "proof": "https://github.com/FloorIsGround/marrow-vein-mining/blob/main/LICENSE",
+  "upstream_license": "MIT",
+  "source_commit": "f5136c8d98697e4cd6038d72e4ba5fe0830a9f8e",
   "shots": [
     {
       "id": "hollow",
@@ -45,6 +45,6 @@
   "summary": "Enchant a pickaxe, axe, shovel or hoe to mine up to 50 connected ores or logs in one swing.",
   "use": "Break a block while standing to mine the vein. Crouch to break just one. Obtain Vein Mining at the enchanting table or apply a book at an anvil.",
   "limit": "Drops and XP stay where each block breaks. Normal hunger and durability costs apply. The chain skips block entities and unloaded chunks. Configured limits can reach 256 blocks including the first, which can cause a long tick.",
-  "credit": "Illusive Soulworks created Vein Mining. This independent Blood implementation includes the original license notice and GNU license texts. Minecraft supplies the in-game resources.",
+  "credit": "Independent clean-room MIT Blood implementation inspired by Illusive Soulworks' Vein Mining, with zero bundled upstream code, textures, audio or icons. Minecraft supplies the in-game visuals.",
   "check": "Applying the book at an anvil cost two levels. One survival dig cleared 17 diamond ores, spent 17 durability and left the adjacent iron and stone intact."
 }

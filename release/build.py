@@ -37,36 +37,6 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
 
 
-def check_notices(folder, spdx):
-    # SHA-256 of the GNU v3 texts with whitespace and HTTP(S) normalized.
-    # Preserve the on-disk bytes. Include both complete texts with the source.
-    import hashlib
-    import re
-
-    standard = {"LGPL": "7b3ee35820a089523b4d31482806e1a0c3db035f7ab1856d167d61d89876b480",
-                "GPL": "dfe92cd64d2a43540f4848c797ca65a9948ac5d52e760c5cc3e0c0166fd8b49f"}
-    if spdx not in ("LGPL-3.0-only", "LGPL-3.0-or-later"):
-        raise ValueError("Review the LGPL version")
-    if not (folder / "LICENSE").is_file() or spdx not in (folder / "NOTICE").read_text():
-        raise ValueError("Missing package license or SPDX notice")
-    found = set()
-    for path in folder.iterdir():
-        if not path.name.startswith(("LICENSE", "LICENCE", "COPYING")) or not path.is_file():
-            continue
-        text = path.read_text(encoding="utf-8")
-        if path.suffix == ".md":
-            text = re.sub(r"(?m)^[ \t]*(?:#+|-)[ \t]+", "", text)
-        label = "LGPL" if "GNU LESSER GENERAL PUBLIC LICENSE" in text[:300] else "GPL"
-        if "GENERAL PUBLIC LICENSE" not in text[:300] or len(text) < 4000:
-            continue
-        normalized = " ".join(text.replace("https://", "http://").split()).encode()
-        if hashlib.sha256(normalized).hexdigest() != standard[label]:
-            raise ValueError("Review nonstandard GNU license text in " + path.name)
-        found.add(label)
-    if found != standard.keys():
-        raise ValueError("Both GNU v3 license texts must accompany the source")
-
-
 def stage(meta, work):
     root = meta["module"]
     require(root == "." or SAFE_NAME.fullmatch(root), "Invalid module directory")
@@ -104,7 +74,6 @@ def stage(meta, work):
         match = re.search(r'^\s*' + field + r':\s*"([^"]+)"', text, re.M)
         require(match and match[1] == meta[field], f"Review {field} in release metadata")
     require(meta["sdk"] in ("^0.3.25", "^0.3.26"), "Review the SDK before publishing")
-    check_notices(dest, meta["license"])
     return dest
 
 

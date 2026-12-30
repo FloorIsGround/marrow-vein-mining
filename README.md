@@ -7,7 +7,7 @@ Enchant a pickaxe, axe, shovel or hoe with **Vein Mining**. Break an ore or log 
 One survival break clears the vein. The iron stays put.
 
 <!-- release-gallery -->
-[Download 0.1.0](https://github.com/FloorIsGround/marrow-vein-mining/releases/tag/v0.1.0) · Install on both client and server · [Release checks](release/README.md)
+[Download 0.1.1](https://github.com/FloorIsGround/marrow-vein-mining/releases/tag/v0.1.1) · Install on both client and server · [Release checks](release/README.md)
 
 <!-- /release-gallery -->
 

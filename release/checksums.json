@@ -2,11 +2,11 @@
   "layers": [
     {
       "kind": "code",
-      "file": "vein-mining-0.1.0.marrow",
-      "blake3": "063cef05554892718019005f88eee2705a12da90c56ab683f7457bfe1ed1ce09",
-      "size": 32390,
-      "entries": 13,
-      "sha256": "b7ee39b5672c917f29c98d6b5c8f2360ef660b09186a9f35a5cde5207603c5ca"
+      "file": "vein-mining-0.1.1.marrow",
+      "blake3": "a071926e656050ad1c6bc7c4047dcd466c35540487f86361b054d03c20fc87a0",
+      "size": 16544,
+      "entries": 10,
+      "sha256": "27af8a170ce90a22456e21913d31b9acd10c43e3d6c8fec8dacb1dec768624d4"
     },
     {
       "kind": "assets",
