@@ -1,0 +1,193 @@
+namespace veinmining
+
+priv const CHANNEL: str = "veinmining:controls"
+
+@derive(Copy)
+priv struct Client {
+    pub world: u64
+    pub dim: u64
+    pub ready: bool
+    pub sent: bool
+    pub last: u64
+    pub keys: Controls
+    pub tooltip: bool
+    pub use_base: bool
+    pub warnings: bool
+    pub reminders: bool
+    pub last_slot: u32
+    pub last_item: u64
+    pub binding_rev: u64
+    pub binding: Option<u32>
+}
+
+priv fn new_client() -> Client {
+    Client {
+        world: 0, dim: 0, ready: false, sent: false, last: 0, keys: defaults(),
+        tooltip: true, use_base: false, warnings: true, reminders: false, last_slot: 9,
+        last_item: 0, binding_rev: 0, binding: .None,
+    }
+}
+
+priv fn load_client(mut c: Client, wid: marrow.WorldIdentity) needs { marrow.Core } {
+    if c.ready && c.world == wid.world_epoch && c.dim == wid.dim_epoch { return }
+    let schema = config_schema()
+    let cfg = marrow.cfg_read(schema, MOD_ID)
+    c.keys.normal = mode_value(cfg.get_str(schema, "activationState") ?? "STANDING")
+    c.keys.base = mode_value(cfg.get_str(schema, "activationStateWithoutEnchantment") ?? "HOLD_KEY_DOWN")
+    c.use_base = (cfg.get_int(schema, "maxBlocksBase") ?? 0) > 0
+    c.tooltip = cfg.get_bool(schema, "enableEnchantmentTooltips") ?? true
+    c.reminders = cfg.get_bool(schema, "enableEnchantmentNotifications") ?? false
+    c.warnings = cfg.get_bool(schema, "enableEnchantmentWarnings") ?? true
+    c.last_slot = 9
+    c.last_item = 0
+    c.world = wid.world_epoch
+    c.dim = wid.dim_epoch
+    c.sent = false
+    c.ready = true
+}
+
+// One input sample. Send changes only, plus a short lease renewal while the
+// key is physically held. Lost focus or a menu ends the hold.
+pub fn on_client_tick() needs { marrow.Core, marrow.WorldRead, marrow.Input, marrow.Net, marrow.Ui } {
+    let wid = marrow.WorldRead.world_identity()
+    if !marrow.world_identity_is_connected(wid) { return }
+    let .Some(lease) = marrow.state_claim_client<Client>(new_client) else { return }
+    let l = move lease
+    load_client(mut l.value, wid)
+    let tick = marrow.Core.tick()
+    let mode = if l.value.use_base { l.value.keys.base } else { l.value.keys.normal }
+    let key = std.hash.xxh64(KEY, 0)
+    let down = mode == HOLD && marrow.Input.keybind_down(key)
+        && marrow.Input.window_focused() && !marrow.Ui.gui_screen_open()
+    let pressed = l.value.warnings && marrow.Input.keybind_just_pressed(key)
+        && marrow.Input.window_focused() && !marrow.Ui.gui_screen_open()
+    if pressed || l.value.reminders { feedback(mut l.value, mode, pressed) }
+    if !l.value.sent || down != l.value.keys.held || tick < l.value.last
+        || (down && tick - l.value.last >= REFRESH) {
+        let keys = Controls { held: down, ..l.value.keys }
+        if marrow.Net.send_server(marrow.channel_hash(CHANNEL), controls_packet(keys)) {
+            l.value.keys = keys
+            l.value.last = tick
+            l.value.sent = true
+        }
+    }
+    marrow.state_release(move l)
+}
+
+priv fn find_binding() -> Option<u32> needs { marrow.Input } {
+    let count = marrow.Input.keybind_count()
+    let buf = [marrow.keybind_info_empty(); 32]
+    let start = 0u32
+    while start < count && start < 4096 {
+        let n = marrow.Input.keybinds(start, mut buf)
+        if n == 0 || n > 32 { break }
+        let i = 0u64
+        while i < n.to_u64() {
+            if buf[i].id_hash == std.hash.xxh64("key.veinmining.activate", 0) {
+                if (buf[i].flags & marrow.KEYBIND_FLAG_UNBOUND) != 0 { return .None }
+                return .Some(start + i.to_u32())
+            }
+            i += 1
+        }
+        start += n
+    }
+    .None
+}
+
+priv fn active_binding(mut c: Client) -> Option<u32> needs { marrow.Input } {
+    let rev = marrow.Input.keybinds_revision()
+    if rev == 0 { return .None }
+    if rev != c.binding_rev {
+        c.binding = find_binding()
+        c.binding_rev = rev
+    }
+    c.binding
+}
+
+// These are text components with fixed translation keys, never player-provided JSON.
+priv fn reminder(mode: u8, bound: bool) -> str {
+    if mode == STANDING { return "{\"translate\":\"tooltip.veinmining.standing\"}" }
+    if mode == CROUCHING { return "{\"translate\":\"tooltip.veinmining.crouching\"}" }
+    if !bound { return "{\"translate\":\"tooltip.veinmining.unbound\",\"color\":\"red\"}" }
+    "{\"translate\":\"tooltip.veinmining.key\",\"with\":[{\"keybind\":\"key.veinmining.activate\",\"color\":\"yellow\"}]}"
+}
+
+priv fn key_warning(mode: u8, base: bool, enchanted: bool) -> Option<str> {
+    if mode != HOLD { return .Some("{\"translate\":\"message.veinmining.unused\"}") }
+    if !base && !enchanted {
+        return .Some("{\"translate\":\"message.veinmining.missing\",\"with\":[{\"translate\":\"enchantment.veinmining.vein_mining\",\"color\":\"dark_aqua\"}]}")
+    }
+    .None
+}
+
+priv fn enchanted_tool(item: u64, meta: u32) -> bool needs { marrow.WorldRead } {
+    if item == 0 || meta == 0 { return false }
+    let .Some(info) = marrow.WorldRead.enchantment_check(item, meta, std.hash.xxh64(ENCHANTMENT, 0)) else { return false }
+    info.current_level > 0 && info.can_enchant
+}
+
+priv fn feedback(mut c: Client, mode: u8, pressed: bool) needs { marrow.Input, marrow.WorldRead, marrow.Ui } {
+    let slot = marrow.WorldRead.player_selected_slot(0)
+    if slot > 8 { return }
+    let stack = marrow.WorldRead.player_slot_get(0, slot.to_u16())
+    let item = stack.key.bits
+    // Wear changes a tool's metadata. It must not repeat the switch reminder.
+    let switched = c.last_slot != slot || c.last_item != item
+    c.last_slot = slot
+    c.last_item = item
+    if !pressed && !switched { return }
+    let enchanted = enchanted_tool(item, stack.aux_val.to_u32())
+    let style = marrow.CLIENT_MSG_ACTIONBAR | marrow.MSG_FLAG_JSON
+    if pressed {
+        if key_warning(mode, c.use_base, enchanted) is .Some(message) {
+            let _ = marrow.Ui.add_client_message(message, style)
+            return
+        }
+    }
+    if c.reminders && switched && enchanted {
+        let bound = mode == HOLD && active_binding(mut c) is .Some(_)
+        let _ = marrow.Ui.add_client_message(reminder(mode, bound), style)
+    }
+}
+
+priv fn short_text(buf: [u8], n: u32) -> Option<str> {
+    if n == 0 || n.to_u64() > buf.len() { return .None }
+    try { .Some(std.text.from_utf8_slice(buf[0..n.to_u64()])?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn key_hint(index: u32) -> Option<str> needs { marrow.Input, marrow.Assets } {
+    let buf = [0u8; 160]
+    let label_size = marrow.Input.keybind_text(index, marrow.KEYBIND_TEXT_KEY_LABEL, mut buf)
+    let .Some(label) = short_text(buf, label_size) else { return .None }
+    let size = marrow.Assets.localize(std.hash.xxh64("tooltip.veinmining.key", 0), mut buf)
+    let .Some(template) = short_text(buf, size) else { return .None }
+    let line = template.replace("%s", "§e${label}§3")
+    if line.len() > 512 { return .None }
+    .Some(move line)
+}
+
+pub fn on_item_tooltip() needs { marrow.Core, marrow.WorldRead, marrow.Input, marrow.Ui, marrow.Assets } {
+    let .Some(ctx) = marrow.Ui.tooltip_context() else { return }
+    if ctx.kind != marrow.TOOLTIP_KIND_LINES || ctx.meta_id == 0
+        || (ctx.flags & marrow.TOOLTIP_FLAG_HIDE_TOOLTIP) != 0 { return }
+    if !enchanted_tool(ctx.item_hash, ctx.meta_id) { return }
+    let .Some(lease) = marrow.state_claim_client<Client>(new_client) else { return }
+    let l = move lease
+    load_client(mut l.value, marrow.WorldRead.world_identity())
+    let show = l.value.tooltip
+    let mode = if l.value.use_base { l.value.keys.base } else { l.value.keys.normal }
+    let binding: Option<u32> = if show && mode == HOLD { active_binding(mut l.value) } else { .None }
+    marrow.state_release(move l)
+    if !show { return }
+    if binding is .Some(index) {
+        if key_hint(index) is .Some(hint) {
+            let _ = marrow.Ui.tooltip_add_line(hint, 0x00AAAAFF, 0)
+            return
+        }
+    }
+    let line = if mode == STANDING { "tooltip.veinmining.standing" }
+        else if mode == CROUCHING { "tooltip.veinmining.crouching" }
+        else if binding is .Some(_) { "tooltip.veinmining.bound" }
+        else { "tooltip.veinmining.unbound" }
+    let _ = marrow.Ui.tooltip_add_line(line, 0x00AAAAFF, marrow.TOOLTIP_STYLE_TRANSLATABLE)
+}

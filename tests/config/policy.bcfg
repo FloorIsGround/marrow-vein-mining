@@ -1,0 +1,9 @@
+activationState = "CROUCHING"
+maxBlocksPerLevel = 4
+diagonalMining = false
+requireCorrectTool = true
+preventToolDestruction = false
+exhaustionMultiplier = 2.0
+blocksListType = "DENY"
+blocksList = "minecraft:diamond_ore,#minecraft:logs"
+groupsList = "default,minecraft:granite|minecraft:diorite"

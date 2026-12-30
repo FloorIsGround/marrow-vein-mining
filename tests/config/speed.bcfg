@@ -1,0 +1,3 @@
+requiredDestroySpeed = 1.1
+blocks = "ORES_LOGS"
+maxBlocksPerLevel = 4

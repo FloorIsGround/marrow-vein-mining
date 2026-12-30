@@ -1,0 +1,65 @@
+namespace vmprobe
+
+// Independent test mod for a disposable world. No imports from the miner.
+// Register two otherwise identical stones. Only one is in an ore tag.
+pub fn register_content(mut pack: content.ContentPackBuilder) {
+    for name in ["crystal", "matrix"] {
+        pack.add_block("vmprobe", name, content.BlockDef {
+            id_hash: 0, name_off: 0, name_len: 0, hardness: 2.0, blast_res: 3.0,
+            light_level: 0, min_tool_tier: 1, tool_kind_mask: content.TOOL_PICKAXE,
+            render_layer: content.RENDER_SOLID, flags: content.BLK_REQUIRES_TOOL | content.BLK_OPAQUE,
+            state_bits: 0, model_id: 0, loot_table_id: 0, map_color: 0xFF8A779A,
+        })
+    }
+}
+
+pub fn on_init() needs { marrow.Core } { marrow.Core.log(.Info, "VM_PROBE_READY") }
+
+// Only the marked test lanes are subject to these policies.
+priv fn marker(x: i32, z: i32, kind: str) -> bool needs { marrow.WorldRead } {
+    if !marrow.WorldRead.is_loaded(0, x >> 4, z >> 4) { return false }
+    let state = marrow.WorldRead.get_block(0, x, -61, z)
+    let .Some(meta) = marrow.WorldRead.block_meta(state) else { return false }
+    meta.block_hash == std.hash.xxh64(kind, 0)
+}
+
+pub fn on_block_break() needs { marrow.Core, marrow.WorldRead } {
+    let ev = marrow.Core.event_context()
+    if ev.dim != 0 || ev.y != -59 || ev.z != -3 || ev.x < 0 || ev.x > 7 { return }
+    if (ev.flags & marrow.EV_FLAG_COMMITTED) != 0 { return }
+    if marker(ev.x, ev.z, "minecraft:gold_block") {
+        marrow.Core.cancel_event()
+        if (ev.flags & marrow.EV_FLAG_QUEUED) != 0 {
+            marrow.Core.log(.Info, "VM_PROBE_VETO_EXTRA")
+        } else {
+            marrow.Core.log(.Info, "VM_PROBE_VETO_SOURCE")
+        }
+    }
+}
+
+pub fn on_block_break_committed(ev: marrow.BlockBreakCommittedEvent)
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if ev.dim != 0 || ev.y != -59 || ev.z != -3 || ev.x < 0 || ev.x > 7
+        || (ev.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_QUEUED) == 0 { return }
+    if ev.player_id == 0 || ev.held_item_hash == 0 || marrow.WorldRead.player_uuid(ev.player_id) is .None
+        || marker(ev.x, ev.z, "minecraft:gold_block") {
+        marrow.Core.log(.Error, "VM_FAIL attribution or veto")
+    }
+    if ev.x != 1 { return }
+    if marker(1, -3, "minecraft:emerald_block") && ev.block_hash == std.hash.xxh64("minecraft:oak_log", 0) {
+        // A neighboring mod changes the next log's axis after a previous break.
+        let old = marrow.WorldRead.get_block(0, 2, -59, -3)
+        if marrow.WorldRead.block_state_with(old, "axis", "z") is .Some(rotated) {
+            marrow.WorldWrite.set_block(0, 2, -59, -3, rotated)
+            marrow.Core.log(.Info, "VM_PROBE_ROTATE")
+        }
+    }
+    if marker(1, -3, "minecraft:lapis_block") {
+        // Put a *different stack object* with the same item and patch into the same slot.
+        let slot = marrow.WorldRead.player_selected_slot(ev.player_id.to_u64()).to_u16()
+        let stack = marrow.WorldRead.player_slot_get(ev.player_id, slot)
+        if marrow.WorldWrite.set_player_slot(ev.player_id, slot, stack) {
+            marrow.Core.log(.Info, "VM_PROBE_REPLACE_HAND")
+        }
+    }
+}

@@ -1,0 +1,20 @@
+Vein Mining for Marrow
+Copyright (C) 2026 FloorIsGround and contributors
+
+SPDX-License-Identifier: LGPL-3.0-or-later
+
+This project is free software. You may redistribute and modify it under
+the terms of the GNU Lesser General Public License as published by the
+Free Software Foundation, either version 3 of the License, or (at your
+option) any later version.
+
+This project is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY, including the implied warranties of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public
+License for details.
+
+The full license terms accompany this distribution in COPYING.LESSER.txt
+and COPYING. See <https://www.gnu.org/licenses/> for more information.
+
+The original project's copyright and license notice is reproduced in
+LICENSE-UPSTREAM.txt. See NOTICE for the scope of this independent port.

@@ -1,0 +1,117 @@
+namespace veinmining
+
+priv fn test_rules(list: str, groups: str, deny: bool) -> Rules {
+    Rules {
+        base: 0, per_level: 50, diagonal: true, min_speed: 1.0, correct_tool: false, protect: true,
+        exhaustion: 1.0, deny, list: list.clone(), groups: groups.clone(),
+    }
+}
+
+test "only namespaced entries are accepted, including subdirectories in tags" {
+    for id in ["c:ores/gold", "minecraft:coal_ore", "example.test-1:blue_ore", "a:b"] {
+        assert valid_id(id)
+    }
+    for id in ["", ":", "stone", "a:", ":ore", "a:/", "a:b/", "a::b", "ab:../p", "a:b//c", "a: b", "a:B", "a:é", "a/b:c"] {
+        assert !valid_id(id)
+    }
+}
+
+test "resolved data respects modded groups, deny lists and server exclusions" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let a = std.hash.xxh64("test:copper", 0)
+    let b = std.hash.xxh64("minecraft:copper_ore", 0)
+    let x = std.hash.xxh64("test:danger", 0)
+    let iron = std.hash.xxh64("minecraft:iron_ore", 0)
+    marrow.sim_set_resolved_tag(s, marrow.TAG_KIND_ITEM, "veinmining:tools", [7u64])
+    marrow.sim_set_resolved_tag(s, marrow.TAG_KIND_BLOCK, "veinmining:excluded", [x])
+    marrow.sim_set_resolved_tag(s, marrow.TAG_KIND_BLOCK, "c:ores/copper", [a, x])
+    marrow.sim_set_resolved_tag(s, marrow.TAG_KIND_BLOCK, "minecraft:copper_ores", [b])
+    marrow.sim_set_resolved_tag(s, marrow.TAG_KIND_BLOCK, "veinmining:ores", [a, b, x, iron])
+    let normal = test_rules(SOURCE_LIST, "test:copper|test:ore, default", false)
+    let deny = test_rules(" test:copper, #minecraft:logs ", "default", true)
+    let c = empty_catalog()
+    let d = empty_catalog()
+    assert !accepted(c, true, a)
+    provide { marrow.SimHost(s) } {
+        assert resolve(mut c, normal)
+        assert resolve(mut d, deny)
+    }
+    assert c.tools.contains(7)
+    assert accepted(c, false, b) && accepted(c, false, a)
+    assert matches_source(c, false, b, a)
+    assert matches_source(c, false, a, b)
+    assert !matches_source(c, false, b, iron)
+    assert !matches_source(c, false, b, x)
+    assert !matches_source(d, true, b, a)
+    assert !accepted(d, true, x)
+    assert accepted(d, true, iron)
+    assert !accepted(d, true, 0)
+}
+
+test "server tag replacement, bad input and missing snapshots cannot widen a deny list" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let r = test_rules("#test:denied", "", true)
+    marrow.sim_set_resolved_tag(s, marrow.TAG_KIND_ITEM, "veinmining:tools", [1u64])
+    for member in [2u64, 3] {
+        marrow.sim_set_resolved_tag(s, marrow.TAG_KIND_BLOCK, "test:denied", [member])
+        let c = empty_catalog()
+        provide { marrow.SimHost(s) } { assert resolve(mut c, r) }
+        assert !accepted(c, true, member)
+        assert accepted(c, true, 5 - member)
+    }
+    for bad in ["#test:denied,NOT AN ID", "#", "#bad/name:ore", "../foo", "minecraft:stone, minecraft:../lava"] {
+        let c = empty_catalog()
+        provide { marrow.SimHost(s) } { assert !resolve(mut c, test_rules(bad, "default", true)) }
+        assert !accepted(c, true, 7)
+    }
+    let duplicate = empty_catalog()
+    provide { marrow.SimHost(s) } {
+        assert !resolve(mut duplicate, test_rules("test:ore", "default,default", false))
+    }
+    marrow.sim_set_resolved_tags_available(s, false)
+    let empty = empty_catalog()
+    provide { marrow.SimHost(s) } { assert !resolve(mut empty, r) }
+    assert !accepted(empty, true, 7)
+}
+
+test "server rules are scoped, typed and clamped" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let defaults = provide { marrow.SimHost(s) } { read_rules() }
+    assert defaults.base == 0 && defaults.per_level == 50
+    assert defaults.diagonal && defaults.protect && !defaults.correct_tool
+    assert defaults.min_speed == 1.0 && defaults.exhaustion == 1.0
+    assert defaults.list == SOURCE_LIST && defaults.groups == "default" && !defaults.deny
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        st.config.insert("other.maxBlocksBase", "100")
+        st.config.insert("vein-mining.maxBlocksPerLevel", "1234")
+        st.config.insert("vein-mining.blocksListType", "DENY")
+        st.config.insert("vein-mining.blocksList", "test:ore")
+        st.config.insert("vein-mining.requireCorrectTool", "true")
+        st.config.insert("vein-mining.diagonalMining", "false")
+        st.config.insert("vein-mining.exhaustionMultiplier", "2.5")
+    })
+    let tuned = provide { marrow.SimHost(s) } { read_rules() }
+    assert tuned.base == 0 && tuned.per_level == 1000
+    assert tuned.deny && tuned.list == "test:ore"
+    assert !tuned.diagonal && tuned.correct_tool && tuned.exhaustion == 2.5
+}
+
+test "missing tick state, freeze and single stepping cannot start an extra break" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let running = marrow.server_tick_state_default()
+    provide { marrow.SimHost(s) } { assert live() }
+    let states: [Option<marrow.ServerTickState>; 4] = [
+        .Some(marrow.ServerTickState { frozen: true, runs_normally: false, ..running }),
+        .Some(marrow.ServerTickState { frozen: true, stepping: true, ..running }),
+        .Some(marrow.ServerTickState { runs_normally: false, ..running }),
+        .None,
+    ]
+    for state in states {
+        marrow.sim_set_server_tick_state(s, state)
+        provide { marrow.SimHost(s) } { assert !live() }
+    }
+}

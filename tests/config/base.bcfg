@@ -1,0 +1,4 @@
+activationState = "CROUCHING"
+activationStateWithoutEnchantment = "STANDING"
+maxBlocksBase = 3
+maxBlocksPerLevel = 4

@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "#minecraft:enchantable/mining_loot",
+    {"id": "quark:pickarang", "required": false},
+    {"id": "quark:flamerang", "required": false}
+  ]
+}

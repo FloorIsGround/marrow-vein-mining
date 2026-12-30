@@ -1,0 +1,166 @@
+namespace veinmining
+
+priv fn cell(x: i32, y: i32, z: i32) -> Target {
+    Target { at: Pos { x, y, z }, state: 42, block: 12, stage: .Waiting }
+}
+
+test "corner connections and face connections have distinct counts" {
+    for diag in [false, true] {
+        let search = search_from(cell(0, 0, 0), diag, 50)
+        let n = 0u64
+        while true {
+            let .Some(p) = next_candidate(mut search) else { break }
+            assert adjacent(p, search.targets[0].at, diag)
+            n += 1
+        }
+        assert n == (if diag { 26u64 } else { 6u64 })
+        assert search.seen.len() == n + 1
+    }
+}
+
+test "counts include the source and saturate without integer overflow" {
+    assert total_limit(0, 0, 50) == 0
+    assert total_limit(1, 0, 50) == 50
+    assert total_limit(2, 3, 4) == 11
+    assert total_limit(5, 1000, 1000) == 256
+    assert total_limit(255, 0, 50) == 0
+    assert total_limit(1, 0xFFFFFFFFu32, 50) == 0
+    assert total_limit(1, 0, 0xFFFFFFFFu32) == 0
+}
+
+test "coordinates never wrap across a chunk, world edge or negative height" {
+    let seen = Set.new<u64>()
+    for x in [-30_000_000i32, -4096, -17, -16, -1, 0, 1, 15, 16, 29_999_999] {
+        for z in [-30_000_000i32, -17, -16, -1, 0, 1, 15, 16, 29_999_999] {
+            for y in [-2048i32, -64, -1, 0, 1, 319, 2047] {
+                let p = Pos { x, y, z }
+                assert inside(p)
+                assert seen.insert(packed(p))
+            }
+        }
+    }
+    assert seen.len() == 630
+    assert !inside(Pos { x: -30_000_001, y: 0, z: 0 })
+    assert !inside(Pos { x: 0, y: 0, z: 30_000_000 })
+    assert !inside(Pos { x: 0, y: 2048, z: 0 })
+    assert !inside(Pos { x: 0, y: -2049, z: 0 })
+    let edge = search_from(cell(29_999_999, 2047, -30_000_000), true, 50)
+    while true {
+        let .Some(p) = next_candidate(mut edge) else { break }
+        assert inside(p)
+    }
+    assert edge.seen.len() == 8
+}
+
+test "even a huge connected mass is bounded and never enqueued twice" {
+    for diagonal in [true, false] {
+        let s = search_from(cell(-1, -1, -1), diagonal, 0xFFFFFFFFu32)
+        let ids = Set.new<u64>()
+        let _ = ids.insert(packed(s.targets[0].at))
+        while true {
+            let .Some(p) = next_candidate(mut s) else { break }
+            assert ids.insert(packed(p))
+            s.targets.push(cell(p.x, p.y, p.z))
+        }
+        assert ids.len() == MAX_BLOCKS.to_u64()
+        assert s.seen.len() == ids.len()
+        assert next_candidate(mut s) is .None
+    }
+}
+
+test "a veto cannot be a bridge, but an alternate committed path works" {
+    let path = [cell(0, 0, 0), cell(1, 0, 0), cell(0, 0, 1), cell(1, 0, 1), cell(2, 0, 0)]
+    path[0].stage = .Mined
+    assert reachable(path, 1, false)
+    assert reachable(path, 2, false)
+    for stage in [Stage.Waiting, Stage.Authorized, Stage.Refused] {
+        path[1].stage = stage
+        assert !reachable(path, 3, false)
+        assert !reachable(path, 4, true)
+    }
+    path[2].stage = .Mined
+    assert reachable(path, 3, false)
+    path[3].stage = .Mined
+    assert reachable(path, 4, true)
+    assert !reachable(path, 4, false)
+    path[4].stage = .Refused
+    assert !reachable(path, 4, true)
+    assert !reachable(path, 50, true)
+    assert target_index(path, path[0].at) is .None
+    assert target_index(path, path[3].at) == .Some(3u64)
+}
+
+// Independent oracle: repeatedly mark occupied cells touching a known cell
+// until a complete pass marks no more. The tested search uses a FIFO instead.
+priv fn reference_component(ore: [bool; 64], diagonal: bool) -> [bool; 64] {
+    let marked = [false; 64]
+    marked[0] = true
+    let changed = true
+    while changed {
+        changed = false
+        let i = 1u64
+        while i < 64 {
+            if ore[i] && !marked[i] {
+                let j = 0u64
+                while j < 64 {
+                    if marked[j] {
+                        let a = i.to_i32()
+                        let b = j.to_i32()
+                        let dx = a % 4 - b % 4
+                        let dy = a / 4 % 4 - b / 4 % 4
+                        let dz = a / 16 - b / 16
+                        let d2 = dx * dx + dy * dy + dz * dz
+                        if d2 <= (if diagonal { 3i32 } else { 1i32 }) {
+                            marked[i] = true
+                            changed = true
+                            break
+                        }
+                    }
+                    j += 1
+                }
+            }
+            i += 1
+        }
+    }
+    marked
+}
+
+test "256 sparse and dense components agree with an independent flood fill" {
+    let random = 4135557u64
+    let run = 0u64
+    while run < 128 {
+        let ore = [true; 64]
+        let i = 1u64
+        while i < 64 {
+            random = random * 48271 % 2147483647
+            ore[i] = random % 128 < run
+            i += 1
+        }
+        for diagonal in [false, true] {
+            let expected = reference_component(ore, diagonal)
+            let got = [false; 64]
+            got[0] = true
+            let search = search_from(cell(-17, -64, -1), diagonal, 64)
+            while true {
+                let .Some(p) = next_candidate(mut search) else { break }
+                let x = p.x + 17
+                let y = p.y + 64
+                let z = p.z + 1
+                if x < 0 || y < 0 || z < 0 || x > 3 || y > 3 || z > 3 { continue }
+                let id = (x + 4 * y + 16 * z).to_u64()
+                if ore[id] {
+                    assert !got[id]
+                    got[id] = true
+                    search.targets.push(cell(p.x, p.y, p.z))
+                }
+            }
+            let j = 0u64
+            while j < 64 {
+                assert got[j] == expected[j]
+                j += 1
+            }
+            assert search.seen.len() <= 216
+        }
+        run += 1
+    }
+}

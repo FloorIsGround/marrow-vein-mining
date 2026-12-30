@@ -1,0 +1,394 @@
+namespace veinmining
+
+@derive(Copy, Eq)
+priv struct Preference {
+    pub owner: Owner
+    pub controls: Controls
+    pub tick: u64
+}
+
+priv struct Seed {
+    pub owner: Owner
+    pub tool: Tool
+    pub block: Target
+    pub tick: u64
+    pub creative: bool
+    pub cost: u32
+    pub revision: u64
+}
+
+priv struct Wave {
+    pub seed: Seed
+    pub expected: Tool
+    pub targets: Vec<Target>
+    pub cost: u32
+    pub remaining: u64
+    pub aborted: bool
+}
+
+priv struct Server {
+    pub rules: Option<Rules>
+    pub catalog: Catalog
+    pub prefs: Map<u32, Preference>
+    pub seeds: Map<u32, Seed>
+    pub waves: Map<u32, Wave>
+}
+
+priv fn new_server() -> Server {
+    Server {
+        rules: .None, catalog: empty_catalog(), prefs: Map.new<u32, Preference>(),
+        seeds: Map.new<u32, Seed>(), waves: Map.new<u32, Wave>(),
+    }
+}
+
+priv fn forget(mut s: Server, id: u32) {
+    let _ = s.prefs.remove(id)
+    let _ = s.seeds.remove(id)
+    let _ = s.waves.remove(id)
+}
+
+pub fn on_player_leave() needs { marrow.Core } {
+    let id = marrow.Core.event_context().player_id
+    if marrow.state_try_claim_server<Server>() is .Ready { lease } {
+        let l = move lease
+        forget(mut l.value, id)
+        marrow.state_release(move l)
+    }
+}
+
+pub fn on_shutdown() needs { marrow.Core } {
+    marrow.state_drop_server<Server>()
+    marrow.state_drop_client<Client>()
+}
+
+pub fn on_config_reload() needs { marrow.Core } {
+    // Domain-aware drops are soft-denied on the opposite side.
+    if marrow.state_try_claim_server<Server>() is .Ready { lease } {
+        let l = move lease
+        l.value.rules = .None
+        l.value.catalog = empty_catalog()
+        marrow.state_release(move l)
+    }
+    marrow.state_drop_client<Client>()
+}
+
+pub fn on_world_load() needs { marrow.Core } {
+    marrow.state_drop_server<Server>()
+}
+
+priv fn owner(id: u32) -> Option<Owner> needs { marrow.WorldRead } {
+    if id == 0 { return .None }
+    let .Some((hi, lo)) = marrow.WorldRead.player_uuid(id) else { return .None }
+    if hi == 0 && lo == 0 { return .None }
+    .Some(Owner { id, hi, lo, dim: marrow.WorldRead.player_dim(id) })
+}
+
+// The four-byte payload communicates a preference. The network supplies the
+// authenticated actor. Packets contain neither a target nor a mining action.
+pub fn on_net_c2s() needs { marrow.Core, marrow.Net, marrow.WorldRead } {
+    let channel = marrow.channel_hash(CHANNEL)
+    let data = [0u8; 4]
+    let .Some(lease) = marrow.state_claim_server<Server>(new_server) else { return }
+    let l = move lease
+    let i = 0u32
+    while i < 32 {
+        let .Some((sender, len)) = marrow.Net.recv(channel, mut data) else { break }
+        i += 1
+        if len != 4 { continue }
+        let .Some(controls) = read_controls(data) else { continue }
+        let .Some(actor) = owner(sender) else { continue }
+        if !l.value.prefs.contains(sender) && l.value.prefs.len() >= MAX_PLAYERS { continue }
+        l.value.prefs.insert(sender, Preference { owner: actor, controls, tick: marrow.Core.tick() })
+    }
+    marrow.state_release(move l)
+}
+
+priv fn live() -> bool needs { marrow.WorldRead } {
+    let .Some(t) = marrow.WorldRead.server_tick_state() else { return false }
+    t.runs_normally && !t.frozen
+}
+
+priv fn action_enabled(prefs: Map<u32, Preference>, who: Owner, base: bool, ev: marrow.EventContext, tick: u64) -> bool {
+    let sneaking = (ev.flags & marrow.BEV_FLAG_SNEAKING) != 0
+    if prefs.lookup(who.id) is .Some(p) {
+        if p.owner.hi != who.hi || p.owner.lo != who.lo { return false }
+        let held = p.controls.held && p.owner.dim == who.dim
+        return activated(Controls { held, ..p.controls }, base, sneaking, tick, p.tick)
+    }
+    activated(defaults(), base, sneaking, tick, 0)
+}
+
+priv fn read_tool(who: Owner, c: Catalog) -> Option<Tool> needs { marrow.WorldRead } {
+    let slot = marrow.WorldRead.player_selected_slot(who.id.to_u64())
+    if slot > 8 { return .None }
+    let stack = marrow.WorldRead.player_slot_get(who.id, slot.to_u16())
+    let item = stack.key.bits
+    if stack.amount != 1 || !c.tools.contains(item) { return .None }
+    let meta = stack.aux_val.to_u32()
+    let .Some(d) = marrow.WorldRead.player_item_details(who.id, slot.to_u16()) else { return .None }
+    if d.max_damage == 0 || d.damage >= d.max_damage { return .None }
+    let .Some(check) = marrow.WorldRead.enchantment_check(item, meta, std.hash.xxh64(ENCHANTMENT, 0)) else { return .None }
+    if !check.can_enchant || !check.compatible || check.current_level > MAX_LEVEL { return .None }
+    .Some(Tool {
+        item, slot: slot.to_u16(), level: check.current_level, max_damage: d.max_damage,
+        damage: d.damage, meta, unbreakable: (d.flags & marrow.ITEM_FLAG_UNBREAKABLE) != 0,
+    })
+}
+
+priv fn loaded(dim: i32, p: Pos) -> bool needs { marrow.WorldRead } {
+    inside(p) && marrow.WorldRead.is_loaded(dim, p.x >> 4, p.z >> 4)
+}
+
+priv fn inspect_block(dim: i32, p: Pos) -> Option<Target> needs { marrow.WorldRead } {
+    if !loaded(dim, p) { return .None }
+    let state = marrow.WorldRead.get_block(dim, p.x, p.y, p.z)
+    if state == 0 { return .None }
+    let .Some(meta) = marrow.WorldRead.block_meta(state) else { return .None }
+    if meta.block_hash == 0 { return .None }
+    .Some(Target { at: p, state, block: meta.block_hash, stage: .Waiting })
+}
+
+priv fn tool_cost(who: Owner, tool: Tool, state: u32, rules: Rules) -> Option<u32> needs { marrow.WorldRead } {
+    let facts = [marrow.block_facts_empty(); 1]
+    if marrow.WorldRead.block_facts([state], mut facts) != 1 { return .None }
+    let forbidden = marrow.BLOCK_ENTITY | marrow.BLOCK_AIR | marrow.BLOCK_REPLACEABLE
+    if (facts[0].flags & (marrow.BLOCK_KNOWN | forbidden)) != marrow.BLOCK_KNOWN
+        || !(facts[0].hardness > 0.0) { return .None }
+    let flags = marrow.WorldRead.block_tool_check(who.id, tool.slot.to_u32(), state)
+    if (flags & marrow.TOOL_CHECK_KNOWN) == 0
+        || (rules.correct_tool && (flags & marrow.TOOL_CHECK_CAN_HARVEST) == 0) { return .None }
+    let speed = marrow.WorldRead.item_destroy_speed(tool.item, tool.meta, state)
+    if !std.f32.is_finite(speed) || speed <= 0.0 || speed < rules.min_speed { return .None }
+    let cost = (flags & marrow.TOOL_CHECK_DAMAGE_MASK) >> marrow.TOOL_CHECK_DAMAGE_SHIFT
+    if cost == 0 { return .None }
+    .Some(cost)
+}
+
+priv fn root_request(ev: marrow.EventContext, rules: Rules, c: Catalog, prefs: Map<u32, Preference>) -> Option<Seed>
+    needs { marrow.Core, marrow.WorldRead } {
+    if !c.ready || !c.tools.contains(ev.item_hash) || !accepted(c, rules.deny, ev.block_hash) { return .None }
+    let tick = marrow.Core.tick()
+    let .Some(who) = owner(ev.player_id) else { return .None }
+    if who.dim != ev.dim || !live() || !action_enabled(prefs, who, rules.base > 0, ev, tick) { return .None }
+    let .Some(tool) = read_tool(who, c) else { return .None }
+    if ev.item_hash != tool.item || ev.meta_id != tool.meta
+        || total_limit(tool.level, rules.base, rules.per_level) < 2 { return .None }
+    let .Some(block) = inspect_block(who.dim, Pos { x: ev.x, y: ev.y, z: ev.z }) else { return .None }
+    if block.block != ev.block_hash { return .None }
+    let .Some(cost) = tool_cost(who, tool, block.state, rules) else { return .None }
+    let creative = (ev.flags & marrow.EV_FLAG_CREATIVE) != 0
+    if !has_charge(tool, cost, rules.protect, creative) { return .None }
+    .Some(Seed { owner: who, tool, block, tick, creative, cost, revision: c.revision })
+}
+
+priv fn source_matches(seed: Seed, ev: marrow.BlockBreakCommittedEvent, tick: u64) -> bool {
+    seed.tick == tick && ev.player_id == seed.owner.id && ev.dim == seed.owner.dim
+        && seed.block.at == Pos { x: ev.x, y: ev.y, z: ev.z }
+        && seed.block.state == ev.state_id && seed.block.block == ev.block_hash
+        && ev.held_item_hash == seed.tool.item && ev.held_meta_id == seed.tool.meta
+        && ((ev.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_CREATIVE) != 0) == seed.creative
+}
+
+priv fn after_wear(before: Tool, after: Tool, cost: u32, creative: bool) -> bool {
+    if !same_tool(before, after) || after.damage < before.damage { return false }
+    let used = after.damage - before.damage
+    if creative || before.unbreakable { return used == 0 && before.meta == after.meta }
+    // Unbreaking can save any of the normal damage, including all of it.
+    used <= cost && (used > 0 || before.meta == after.meta)
+}
+
+// An ordinary break changes only the damage component. The host also checks
+// the live stack object throughout the deferred queue. A mod that changes
+// enchantments, names or other metadata during a break ends this operation.
+priv fn contents(meta: u32) -> Option<component.ComponentPatch> needs { marrow.WorldRead } {
+    if meta == 0 { return .Some(component.ComponentPatch.new()) }
+    let raw = [0u8; 16384]
+    let n = marrow.WorldRead.component_read(meta, 0, mut raw)
+    if n < 12 || n.to_u64() > raw.len() { return .None }
+    let .Some(p) = component.decode_patch(raw[0..n.to_u64()]) else { return .None }
+    let patch = move p
+    let _ = patch.clear_key("minecraft:damage")
+    .Some(move patch)
+}
+
+priv fn charged(before: Tool, after: Tool, cost: u32, creative: bool) -> bool needs { marrow.WorldRead } {
+    if !after_wear(before, after, cost, creative) { return false }
+    if creative || before.unbreakable { return true }
+    if after.damage - before.damage < cost {
+        let .Some(enchant) = marrow.WorldRead.enchantment_check(before.item, before.meta,
+            std.hash.xxh64("minecraft:unbreaking", 0)) else { return false }
+        if enchant.current_level == 0 { return false }
+        if before.damage == after.damage { return true }
+    }
+    if before.meta == after.meta { return false }
+    let .Some(old) = contents(before.meta) else { return false }
+    let .Some(now) = contents(after.meta) else { return false }
+    component.patches_equal(old, now)
+}
+
+priv fn schedule(move seed: Seed, tool: Tool, c: Catalog, rules: Rules) -> Option<Wave>
+    needs { marrow.WorldRead, marrow.WorldWrite } {
+    let who = seed.owner
+    let limit = total_limit(tool.level, rules.base, rules.per_level)
+    let search = search_from(seed.block, rules.diagonal, limit)
+    let costs = Map.new<u32, u32>()
+    while true {
+        let .Some(p) = next_candidate(mut search) else { break }
+        let .Some(target) = inspect_block(who.dim, p) else { continue }
+        if !matches_source(c, rules.deny, seed.block.block, target.block) { continue }
+        if !costs.contains(target.state) {
+            let price = tool_cost(who, tool, target.state, rules) ?? 0u32
+            costs.insert(target.state, price)
+        }
+        let cost = costs.lookup(target.state) ?? 0u32
+        if !has_charge(tool, cost, rules.protect, seed.creative) { continue }
+        // This binds the live UUID, selected slot and exact ItemStack object.
+        // Marrow rechecks them and calls vanilla destroyBlock after this hook.
+        if !marrow.WorldWrite.player_break_block_later(who.id, who.dim, p.x, p.y, p.z) { continue }
+        search.targets.push(target)
+    }
+    let remaining = search.targets.len() - 1
+    if remaining == 0 { return .None }
+    .Some(Wave { seed: move seed, expected: tool, targets: move search.targets, cost: 0, remaining, aborted: false })
+}
+
+priv fn authorize(wave: Wave, i: u64, ev: marrow.EventContext, c: Catalog, rules: Rules,
+    prefs: Map<u32, Preference>) -> Option<u32> needs { marrow.Core, marrow.WorldRead, marrow.Data } {
+    let seed: view Seed = wave.seed
+    let target = wave.targets[i]
+    if wave.aborted || seed.tick != marrow.Core.tick() || seed.revision != marrow.Data.data_revision()
+        || !c.ready || seed.revision != c.revision || ev.dim != seed.owner.dim
+        || !reachable(wave.targets.view_of(), i, rules.diagonal)
+        || ev.block_hash != target.block || ev.item_hash != wave.expected.item
+        || ev.meta_id != wave.expected.meta || !live()
+        || !action_enabled(prefs, seed.owner, rules.base > 0, ev, seed.tick)
+        || ((ev.flags & marrow.EV_FLAG_CREATIVE) != 0) != seed.creative { return .None }
+    if owner(ev.player_id) != .Some(seed.owner) { return .None }
+    let .Some(current) = inspect_block(ev.dim, target.at) else { return .None }
+    if current != target || !matches_source(c, rules.deny, seed.block.block, current.block) { return .None }
+    let .Some(tool) = read_tool(seed.owner, c) else { return .None }
+    if tool != wave.expected { return .None }
+    let .Some(cost) = tool_cost(seed.owner, tool, target.state, rules) else { return .None }
+    if !has_charge(tool, cost, rules.protect, seed.creative) { return .None }
+    .Some(cost)
+}
+
+priv fn before_extra(mut s: Server, ev: marrow.EventContext) needs { marrow.Core, marrow.WorldRead, marrow.Data } {
+    let .Some(pending) = s.waves.remove(ev.player_id) else { return }
+    let w = move pending
+    let pos = Pos { x: ev.x, y: ev.y, z: ev.z }
+    if target_index(w.targets.view_of(), pos) is .Some(i) {
+        if w.targets[i].stage == .Waiting && ev.dim == w.seed.owner.dim {
+            let allowed: Option<u32> = match s.rules {
+                .Some(r) => authorize(w, i, ev, s.catalog, r, s.prefs),
+                .None => .None,
+            }
+            if allowed is .Some(cost) {
+                w.targets[i].stage = .Authorized
+                w.cost = cost
+            } else {
+                w.targets[i].stage = .Refused
+                marrow.Core.cancel_event()
+                if w.remaining == 1 { return }
+            }
+            w.remaining -= 1
+        }
+    }
+    s.waves.insert(ev.player_id, move w)
+}
+
+priv fn after_extra(mut s: Server, ev: marrow.BlockBreakCommittedEvent)
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(pending) = s.waves.remove(ev.player_id) else { return }
+    let w = move pending
+    let pos = Pos { x: ev.x, y: ev.y, z: ev.z }
+    if target_index(w.targets.view_of(), pos) is .Some(i) {
+        let t = w.targets[i]
+        // A committed extra that cannot be reconciled with the expected charge
+        // must stop every remaining branch, even one adjacent to the source.
+        if t.stage == .Authorized { w.aborted = true }
+        if t.stage == .Authorized && t.state == ev.state_id && t.block == ev.block_hash
+            && ev.dim == w.seed.owner.dim && ev.held_item_hash == w.expected.item
+            && ev.held_meta_id == w.expected.meta && w.seed.tick == marrow.Core.tick()
+            && owner(ev.player_id) == .Some(w.seed.owner) {
+            if s.rules is .Some(r) {
+                if !w.seed.creative && r.exhaustion > 1.0
+                    && (ev.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_CAN_HARVEST) != 0 {
+                    let _ = marrow.WorldWrite.player_add_exhaustion(ev.player_id, 0.005f32 * (r.exhaustion - 1.0f32))
+                }
+            }
+            if read_tool(w.seed.owner, s.catalog) is .Some(current) {
+                if charged(w.expected, current, w.cost, w.seed.creative) {
+                    w.targets[i].stage = .Mined
+                    w.expected = current
+                    w.aborted = false
+                }
+            }
+        }
+    }
+    if w.remaining != 0 { s.waves.insert(ev.player_id, move w) }
+}
+
+priv fn before_seed(mut s: Server, ev: marrow.EventContext) needs { marrow.Core, marrow.WorldRead, marrow.Data } {
+    let _ = s.seeds.remove(ev.player_id)
+    let _ = s.waves.remove(ev.player_id)
+    if ev.item_hash == 0 || ev.block_hash == 0 || s.seeds.len() >= MAX_PLAYERS { return }
+    if s.rules is .None { s.rules = .Some(read_rules()) }
+    let .Some(r) = s.rules else { return }
+    if r.base == 0 && ev.meta_id == 0 { return }
+    let rev = marrow.Data.data_revision()
+    if rev == 0 { return }
+    if s.catalog.revision != rev {
+        let catalog = empty_catalog()
+        catalog.revision = rev
+        if !resolve(mut catalog, r) {
+            marrow.Core.log(.Warn, "Cannot resolve block or tool lists. Extra breaks disabled until reload.")
+        }
+        s.catalog = move catalog
+    }
+    if root_request(ev, r, s.catalog, s.prefs) is .Some(request) {
+        s.seeds.insert(ev.player_id, move request)
+    }
+}
+
+pub fn on_block_break() needs { marrow.Core, marrow.WorldRead, marrow.Data } {
+    let ev = marrow.Core.event_context()
+    if ev.player_id == 0 || (ev.flags & marrow.EV_FLAG_COMMITTED) != 0 { return }
+    let .Some(lease) = marrow.state_claim_server<Server>(new_server) else { return }
+    let l = move lease
+    if (ev.flags & marrow.EV_FLAG_QUEUED) != 0 {
+        before_extra(mut l.value, ev)
+    } else {
+        before_seed(mut l.value, ev)
+    }
+    marrow.state_release(move l)
+}
+
+priv fn after_seed(mut s: Server, ev: marrow.BlockBreakCommittedEvent)
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data } {
+    let .Some(seed) = s.seeds.remove(ev.player_id) else { return }
+    if !source_matches(seed, ev, marrow.Core.tick()) || !live() || s.waves.len() >= MAX_PLAYERS
+        || owner(ev.player_id) != .Some(seed.owner) || seed.revision != marrow.Data.data_revision()
+        || !s.catalog.ready || s.catalog.revision != seed.revision { return }
+    let .Some(tool) = read_tool(seed.owner, s.catalog) else { return }
+    let .Some(r) = s.rules else { return }
+    if !charged(seed.tool, tool, seed.cost, seed.creative)
+        || !has_charge(tool, seed.cost, r.protect, seed.creative) { return }
+    if schedule(move seed, tool, s.catalog, r) is .Some(w) {
+        s.waves.insert(ev.player_id, move w)
+    }
+}
+
+pub fn on_block_break_committed(ev: marrow.BlockBreakCommittedEvent)
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data } {
+    if ev.player_id == 0 || (ev.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_PLAYER) == 0 { return }
+    if marrow.state_try_claim_server<Server>() is .Ready { lease } {
+        let l = move lease
+        if (ev.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_QUEUED) != 0 {
+            after_extra(mut l.value, ev)
+        } else {
+            after_seed(mut l.value, ev)
+        }
+        marrow.state_release(move l)
+    }
+}

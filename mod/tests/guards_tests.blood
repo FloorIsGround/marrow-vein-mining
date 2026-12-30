@@ -1,0 +1,237 @@
+namespace veinmining
+
+priv fn pick() -> Tool {
+    Tool { item: 102, slot: 3, level: 1, max_damage: 1561, damage: 0, meta: 6, unbreakable: false }
+}
+
+priv fn miner() -> Owner { Owner { id: 7, hi: 10, lo: 15, dim: 0 } }
+
+priv fn initial() -> Seed {
+    Seed { owner: miner(), block: cell(-8, -60, 7), tool: pick(), tick: 99, creative: false, cost: 1, revision: 11 }
+}
+
+test "break commits must identify the exact previous block and hand in this tick" {
+    let seed = initial()
+    let ev = marrow.BlockBreakCommittedEvent {
+        dim: 0, x: -8, y: -60, z: 7, player_id: 7, state_id: 42, block_hash: 12, held_item_hash: 102,
+        held_meta_id: 6, flags: marrow.BLOCK_BREAK_COMMITTED_FLAG_PLAYER,
+    }
+    assert source_matches(seed, ev, 99)
+    assert !source_matches(seed, ev, 100)
+    assert !source_matches(seed, marrow.BlockBreakCommittedEvent { dim: -1, ..ev }, 99)
+    assert !source_matches(seed, marrow.BlockBreakCommittedEvent { x: -9, ..ev }, 99)
+    assert !source_matches(seed, marrow.BlockBreakCommittedEvent { y: -61, ..ev }, 99)
+    assert !source_matches(seed, marrow.BlockBreakCommittedEvent { z: 8, ..ev }, 99)
+    assert !source_matches(seed, marrow.BlockBreakCommittedEvent { player_id: 8, ..ev }, 99)
+    assert !source_matches(seed, marrow.BlockBreakCommittedEvent { state_id: 43, ..ev }, 99)
+    assert !source_matches(seed, marrow.BlockBreakCommittedEvent { block_hash: 42, ..ev }, 99)
+    assert !source_matches(seed, marrow.BlockBreakCommittedEvent { held_item_hash: 101, ..ev }, 99)
+    assert !source_matches(seed, marrow.BlockBreakCommittedEvent { held_meta_id: 7, ..ev }, 99)
+    assert !source_matches(seed, marrow.BlockBreakCommittedEvent {
+        flags: ev.flags | marrow.BLOCK_BREAK_COMMITTED_FLAG_CREATIVE, ..ev
+    }, 99)
+}
+
+test "no charge, broken tools and protection of the last use" {
+    let a = pick()
+    assert !has_charge(a, 0, true, false)
+    assert !has_charge(Tool { max_damage: 0, ..a }, 1, true, true)
+    assert !has_charge(Tool { damage: 1561, ..a }, 1, false, false)
+    assert !has_charge(Tool { damage: 0xFFFFFFFFu32, ..a }, 1, false, true)
+    for creative in [true, false] {
+        assert !has_charge(Tool { damage: 1560, ..a }, 1, true, creative)
+        assert has_charge(Tool { damage: 1560, ..a }, 1, false, creative)
+        assert has_charge(Tool { damage: 1559, ..a }, 1, true, creative)
+        assert !has_charge(Tool { damage: 1559, ..a }, 2, true, creative)
+        assert has_charge(Tool { damage: 1560, unbreakable: true, ..a }, 1, true, creative)
+    }
+    assert !has_charge(Tool { damage: 1560, ..a }, 2, false, false)
+}
+
+test "normal wear, Unbreaking, swaps and unexpected component or charge changes" {
+    let base = Tool { damage: 100, ..pick() }
+    let worn = Tool { damage: 101, meta: 7, ..base }
+    assert after_wear(base, worn, 1, false)
+    assert after_wear(base, base, 1, false)
+    assert after_wear(base, base, 1, true)
+    assert !after_wear(base, worn, 1, true)
+    assert !after_wear(base, Tool { damage: 99, ..base }, 1, false)
+    assert !after_wear(base, Tool { damage: 102, ..worn }, 1, false)
+    assert !after_wear(base, Tool { meta: 44, ..base }, 1, false)
+    assert !after_wear(base, Tool { slot: 2, ..worn }, 1, false)
+    assert !after_wear(base, Tool { item: 123, ..worn }, 1, false)
+    assert !after_wear(base, Tool { level: 0, ..worn }, 1, false)
+    assert !after_wear(base, Tool { max_damage: 1562, ..worn }, 1, false)
+    assert !after_wear(base, Tool { unbreakable: true, ..base }, 1, false)
+}
+
+test "only a versioned four-byte preference with validated bits is accepted" {
+    for a in [STANDING, CROUCHING, HOLD] {
+        for b in [STANDING, CROUCHING, HOLD] {
+            for down in [true, false] {
+                let msg = Controls { normal: a, base: b, held: down }
+                assert read_controls(controls_packet(msg)) == .Some(msg)
+            }
+        }
+    }
+    assert read_controls([1u8, 0, 0]) is .None
+    assert read_controls([1u8, 0, 0, 1, 0]) is .None
+    let i = 0u32
+    while i <= 255 {
+        let n = i.to_u8()
+        assert (read_controls([n, 0, 0, 0]) is .Some(_)) == (i == 1)
+        assert (read_controls([1u8, n, 0, 1]) is .Some(_)) == (i <= 2)
+        assert (read_controls([1u8, 0, n, 1]) is .Some(_)) == (i <= 2)
+        assert (read_controls([1u8, 0, 0, n]) is .Some(_)) == (i <= 1)
+        i += 1
+    }
+}
+
+test "base activation applies even to enchanted tools and stale key holds expire" {
+    let c = defaults()
+    assert activated(c, false, false, 100, 50)
+    assert !activated(c, false, true, 100, 50)
+    assert !activated(c, true, false, 100, 100)
+    let other = Controls { normal: CROUCHING, base: HOLD, held: true }
+    assert !activated(other, false, false, 100, 100)
+    assert activated(other, false, true, 100, 100)
+    assert activated(other, true, false, 100 + KEY_LEASE, 100)
+    assert !activated(other, true, true, 101 + KEY_LEASE, 100)
+    assert !activated(other, true, false, 99, 100)
+    assert mode_value("STANDING") == STANDING
+    assert mode_value("CROUCHING") == CROUCHING
+    assert mode_value("HOLD_KEY_DOWN") == HOLD
+}
+
+test "hold state belongs to this player, dimension and connection" {
+    let s = new_server()
+    let a = miner()
+    let b = Owner { id: 8, hi: 11, ..a }
+    let settings = Controls { normal: HOLD, base: HOLD, held: true }
+    let ev = marrow.event_context_empty()
+    s.prefs.insert(a.id, Preference { owner: a, controls: settings, tick: 11 })
+    assert action_enabled(s.prefs, a, true, ev, 15)
+    assert !action_enabled(s.prefs, b, true, ev, 15)
+    assert !action_enabled(s.prefs, Owner { lo: 16, ..a }, true, ev, 15)
+    assert !action_enabled(s.prefs, Owner { hi: 14, ..a }, true, ev, 15)
+    assert !action_enabled(s.prefs, Owner { dim: -1, ..a }, true, ev, 15)
+    s.seeds.insert(a.id, initial())
+    s.waves.insert(a.id, Wave { seed: initial(), expected: pick(), targets: Vec.new<Target>(), cost: 0, remaining: 1, aborted: false })
+    s.prefs.insert(b.id, Preference { owner: b, controls: settings, tick: 15 })
+    forget(mut s, a.id)
+    assert s.seeds.len() == 0 && s.waves.len() == 0 && s.prefs.len() == 1
+    assert !action_enabled(s.prefs, a, true, ev, 15)
+    assert action_enabled(s.prefs, b, true, ev, 15)
+}
+
+test "a break can change damage only, with Unbreaking required to save a charge" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let t = Tool { meta: 0, ..pick() }
+    let u = Tool { meta: 7, damage: 1, ..t }
+    let patch = component.ComponentPatch.new()
+    patch.set_key("minecraft:damage", [1u8, 0, 0, 0])
+    let ordinary = component.encode_patch(patch)
+    marrow.sim_set_component_bytes(s, 7, 0, ordinary.view_of())
+    patch.set_key("minecraft:custom_name", "Altered")
+    let altered = component.encode_patch(patch)
+    marrow.sim_set_component_bytes(s, 8, 0, altered.view_of())
+    marrow.sim_set_component_bytes(s, 9, 0, [1u8, 2, 3])
+    let huge = [0u8; 16385]
+    marrow.sim_set_component_bytes(s, 10, 0, huge)
+    provide { marrow.SimHost(s) } {
+        assert charged(t, u, 1, false)
+        assert !charged(t, u, 2, false)
+        assert !charged(t, t, 1, false)
+        assert !charged(t, Tool { meta: 0, ..u }, 1, false)
+        assert !charged(t, Tool { meta: 8, ..u }, 1, false)
+        assert !charged(t, Tool { meta: 9, ..u }, 1, false)
+        assert !charged(t, Tool { meta: 10, ..u }, 1, false)
+        assert !charged(t, Tool { meta: 11, ..u }, 1, false)
+        assert charged(t, t, 1, true)
+    }
+    marrow.sim_set_enchantment_check(s, t.item, t.meta, std.hash.xxh64("minecraft:unbreaking", 0),
+        marrow.EnchantCheck { can_enchant: true, compatible: true, max_level: 3, current_level: 2 })
+    provide { marrow.SimHost(s) } {
+        assert charged(t, t, 1, false)
+        assert charged(t, u, 2, false)
+        assert !charged(t, Tool { meta: 7, ..t }, 1, false)
+    }
+}
+
+test "key warnings describe only an actual mode or enchantment mismatch" {
+    for mode in [STANDING, CROUCHING, HOLD] {
+        for bound in [true, false] {
+            assert marrow.client_msg_json_valid(reminder(mode, bound))
+        }
+        for base in [true, false] {
+            for enchanted in [true, false] {
+                let warning = key_warning(mode, base, enchanted)
+                assert (warning is .Some(_)) == (mode != HOLD || (!base && !enchanted))
+                if warning is .Some(text) { assert marrow.client_msg_json_valid(text) }
+            }
+        }
+    }
+    assert short_text("V", 1) == .Some("V")
+    assert short_text("V", 2) is .None
+    assert short_text([0xFFu8], 1) is .None
+}
+
+test "a bad commit closes sibling branches without cancelling another mod's position" {
+    let host = marrow.sim_new()
+    defer marrow.sim_close(move host)
+    let s = new_server()
+    s.rules = .Some(test_rules(SOURCE_LIST, "default", false))
+    let targets = Vec.new<Target>()
+    targets.push(Target { stage: .Mined, ..cell(-8, -60, 7) })
+    targets.push(Target { stage: .Authorized, ..cell(-7, -60, 7) })
+    targets.push(cell(-9, -60, 7))
+    s.waves.insert(7, Wave {
+        seed: initial(), expected: pick(), targets: move targets, cost: 1, remaining: 1, aborted: false,
+    })
+    let commit = marrow.BlockBreakCommittedEvent {
+        dim: 0, x: -7, y: -60, z: 7, player_id: 7, state_id: 100, block_hash: 12, held_item_hash: 102,
+        held_meta_id: 6, flags: marrow.BLOCK_BREAK_COMMITTED_FLAG_PLAYER | marrow.BLOCK_BREAK_COMMITTED_FLAG_QUEUED,
+    }
+    let ev = marrow.EventContext {
+        player_id: 7, dim: 0, x: -9, y: -60, z: 7, flags: marrow.EV_FLAG_QUEUED,
+        ..marrow.event_context_empty()
+    }
+    provide { marrow.SimHost(host) } {
+        after_extra(mut s, commit)
+        before_extra(mut s, marrow.EventContext { x: 33, ..ev })
+    }
+    assert !marrow.sim_event_cancelled(host)
+    let .Some(w) = s.waves.remove(7) else {
+        assert false
+        return
+    }
+    assert w.aborted && w.remaining == 1
+    assert reachable(w.targets.view_of(), 2, true)
+    s.waves.insert(7, move w)
+    provide { marrow.SimHost(host) } { before_extra(mut s, ev) }
+    assert marrow.sim_event_cancelled(host)
+    assert s.waves.len() == 0
+}
+
+test "chunk edges use floor division and inspecting a missing neighbor never acquires a ticket" {
+    let host = marrow.sim_new()
+    defer marrow.sim_close(move host)
+    let west = Pos { x: -16, y: 100, z: -1 }
+    let east = Pos { x: -1, y: 100, z: -16 }
+    let across = Pos { x: -17, y: 100, z: -1 }
+    marrow.sim_set_chunk_loaded(host, 0, -1, -1, true)
+    marrow.sim_set_chunk_loaded(host, -1, -2, -1, true)
+    marrow.sim_set_chunk_ticket_deferred(host, true)
+    provide { marrow.SimHost(host) } {
+        assert loaded(0, west) && loaded(0, east)
+        assert !loaded(0, across) && loaded(-1, across)
+        assert !loaded(-1, west)
+        assert inspect_block(0, across) is .None
+        assert !loaded(0, across)
+        assert !loaded(0, Pos { y: -2049, ..west })
+    }
+    marrow.sim_set_chunk_loaded(host, 0, -1, -1, false)
+    provide { marrow.SimHost(host) } { assert !loaded(0, west) }
+    assert marrow.sim_pending_chunk_ticket_columns(host) == 0
+}

@@ -1,0 +1,180 @@
+namespace veinmining
+
+// Mining is confined to one synchronous, bounded dispatch. There is no timer,
+// persistent pending work, or position supplied by a client.
+priv const MAX_BLOCKS: u32 = 256
+priv const MAX_LEVEL: u8 = 5
+priv const MAX_PLAYERS: u64 = 1024
+
+@derive(Copy, Eq)
+priv struct Pos {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+}
+
+priv fn inside(p: Pos) -> bool {
+    p.x >= -30_000_000 && p.x < 30_000_000 && p.z >= -30_000_000 && p.z < 30_000_000
+        && p.y >= -2048 && p.y < 2048
+}
+
+// Injective within the bounds above, including negative chunk coordinates.
+priv fn packed(p: Pos) -> u64 {
+    ((p.x.to_u64() & 0x3FFFFFF) << 38) | ((p.z.to_u64() & 0x3FFFFFF) << 12) | (p.y.to_u64() & 4095)
+}
+
+priv fn adjacent(a: Pos, b: Pos, diagonal: bool) -> bool {
+    if !inside(a) || !inside(b) || a == b { return false }
+    let dx = (a.x - b.x).abs()
+    let dy = (a.y - b.y).abs()
+    let dz = (a.z - b.z).abs()
+    if diagonal { dx <= 1 && dy <= 1 && dz <= 1 } else { dx + dy + dz == 1 }
+}
+
+@derive(Copy, Eq)
+priv enum Stage { Waiting, Authorized, Mined, Refused }
+
+@derive(Copy, Eq)
+priv struct Target {
+    pub at: Pos
+    pub state: u32
+    pub block: u64
+    pub stage: Stage
+}
+
+priv struct Search {
+    pub seen: Set<u64>
+    pub targets: Vec<Target>
+    pub head: u64
+    pub offset: i32
+    pub diagonal: bool
+    pub limit: u64
+}
+
+priv fn search_from(source: Target, diagonal: bool, limit: u32) -> Search {
+    let bounded = if limit > MAX_BLOCKS { MAX_BLOCKS } else { limit }
+    let seen = Set.new<u64>()
+    let _ = seen.insert(packed(source.at))
+    let targets = Vec.new<Target>()
+    targets.push(Target { stage: .Mined, ..source })
+    Search { seen: move seen, targets: move targets, head: 0, offset: 0, diagonal, limit: bounded.to_u64() }
+}
+
+// The caller appends only qualifying loaded blocks whose player break the host
+// accepted. Thus an opaque boundary never becomes a new search origin.
+priv fn next_candidate(mut search: Search) -> Option<Pos> {
+    if search.targets.len() >= search.limit { return .None }
+    while search.head < search.targets.len() {
+        let p = search.targets[search.head].at
+        if !inside(p) { return .None }
+        while search.offset < 27 {
+            let n = search.offset
+            search.offset += 1
+            let q = Pos { x: p.x + n % 3 - 1, y: p.y + n / 9 - 1, z: p.z + (n / 3) % 3 - 1 }
+            if adjacent(p, q, search.diagonal) && search.seen.insert(packed(q)) {
+                return .Some(q)
+            }
+        }
+        search.offset = 0
+        search.head += 1
+    }
+    .None
+}
+
+priv fn target_index(targets: [Target], at: Pos) -> Option<u64> {
+    let i = 1u64
+    while i < targets.len() {
+        if targets[i].at == at { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+// A scheduled break is only an attempt. A veto, a newly protected position,
+// or a block that fell away cannot provide connectivity for later blocks.
+priv fn reachable(targets: [Target], index: u64, diagonal: bool) -> bool {
+    if index >= targets.len() || targets[index].stage != .Waiting { return false }
+    let i = 0u64
+    while i < index {
+        if targets[i].stage == .Mined && adjacent(targets[i].at, targets[index].at, diagonal) {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+@derive(Copy, Eq)
+priv struct Owner {
+    pub id: u32
+    pub hi: u64
+    pub lo: u64
+    pub dim: i32
+}
+
+@derive(Copy, Eq)
+priv struct Tool {
+    pub item: u64
+    pub slot: u16
+    pub level: u8
+    pub max_damage: u32
+    pub damage: u32
+    pub meta: u32
+    pub unbreakable: bool
+}
+
+priv fn same_tool(a: Tool, b: Tool) -> bool {
+    a.item != 0 && a.item == b.item && a.slot == b.slot && a.level == b.level
+        && a.max_damage == b.max_damage && a.unbreakable == b.unbreakable
+}
+
+priv fn has_charge(tool: Tool, cost: u32, protect: bool, creative: bool) -> bool {
+    if tool.max_damage == 0 || tool.damage >= tool.max_damage || cost == 0 { return false }
+    if tool.unbreakable { return true }
+    let remaining = tool.max_damage - tool.damage
+    if protect && remaining <= cost { return false }
+    creative || remaining >= cost
+}
+
+priv fn total_limit(level: u8, base: u32, per_level: u32) -> u32 {
+    if level > MAX_LEVEL || base > 1000 || per_level < 1 || per_level > 1000 { return 0 }
+    let n = base + per_level * level.to_u32()
+    if n > MAX_BLOCKS { MAX_BLOCKS } else { n }
+}
+
+priv const STANDING: u8 = 0
+priv const CROUCHING: u8 = 1
+priv const HOLD: u8 = 2
+priv const KEY_LEASE: u64 = 15
+priv const REFRESH: u64 = 5
+
+@derive(Copy, Eq)
+priv struct Controls {
+    pub normal: u8
+    pub base: u8
+    pub held: bool
+}
+
+priv fn defaults() -> Controls { Controls { normal: STANDING, base: HOLD, held: false } }
+
+priv fn mode_value(value: str) -> u8 {
+    if value == "STANDING" { STANDING } else if value == "CROUCHING" { CROUCHING } else { HOLD }
+}
+
+priv fn controls_packet(c: Controls) -> [u8; 4] {
+    [1u8, c.normal, c.base, if c.held { 1u8 } else { 0u8 }]
+}
+
+priv fn read_controls(data: [u8]) -> Option<Controls> {
+    if data.len() != 4 || data[0] != 1 || data[1] > HOLD || data[2] > HOLD || data[3] > 1 {
+        return .None
+    }
+    .Some(Controls { normal: data[1], base: data[2], held: data[3] == 1 })
+}
+
+priv fn activated(c: Controls, base: bool, sneaking: bool, now: u64, received: u64) -> bool {
+    let mode = if base { c.base } else { c.normal }
+    if mode == STANDING { return !sneaking }
+    if mode == CROUCHING { return sneaking }
+    mode == HOLD && c.held && now >= received && now - received <= KEY_LEASE
+}

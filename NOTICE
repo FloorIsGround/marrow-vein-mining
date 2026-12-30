@@ -1,0 +1,33 @@
+Vein Mining for Marrow 0.1.0
+Independent community port. Not affiliated with or endorsed by the original
+authors, Mojang, Microsoft or the Marrow project.
+
+Original work    Vein Mining, Forge 1.5.0+1.20.1
+Original author  Illusive Soulworks (TheIllusiveC4)
+                 Copyright (C) 2020-2022 Illusive Soulworks
+License          LGPL-3.0-or-later
+Release          https://www.curseforge.com/minecraft/mc-mods/vein-mining/files/5481492
+License notice   https://github.com/illusivesoulworks/veinmining/blob/b5e4fdba88be8c534cd2f2994ccdb544b8f4ef84/LICENSE
+License grant    https://github.com/illusivesoulworks/veinmining/blob/b5e4fdba88be8c534cd2f2994ccdb544b8f4ef84/README.md#license
+
+Changes, 2026-12-30
+FloorIsGround and contributors wrote a new Blood implementation, controls,
+configuration, Minecraft data and tests for Marrow on Minecraft 26.4.1.
+This work follows the documented features and observed behavior of the
+original. It uses native player breaks and bounded, server-checked traversal.
+
+LICENSE-UPSTREAM.txt preserves the original notice verbatim. Its SpectreLib
+paragraph applies to the original distribution only. This port includes
+no SpectreLib, original mod binaries, bundled dependencies, original logo,
+textures or audio. The game resolves vanilla resources by identifier.
+Screenshots document gameplay. The rights to Minecraft remain with their
+respective owners.
+
+Editable source, build instructions and change history
+https://github.com/FloorIsGround/marrow-vein-mining
+
+The code layer contains editable Blood sources. Extract it and the matching
+assets ZIP together, modify the files and run the build instructions in
+the repository to replace the mod. Keep the license and attribution notices
+with copies. The GNU GPL version 3 and GNU LGPL version 3 are included as
+COPYING and COPYING.LESSER.txt.

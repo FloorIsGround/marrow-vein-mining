@@ -1,0 +1,6 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:bedrock", "minecraft:barrier", "minecraft:light", "minecraft:end_portal_frame"
+  ]
+}

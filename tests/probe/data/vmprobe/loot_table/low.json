@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:generic",
+  "random_sequence": "vmprobe:low",
+  "pools": [
+    {
+      "rolls": 32,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:diamond_pickaxe",
+          "modifier": {
+            "type": "minecraft:enchant_with_levels",
+            "options": "#minecraft:in_enchanting_table",
+            "levels": 1
+          }
+        }
+      ]
+    }
+  ]
+}

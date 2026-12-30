@@ -1,0 +1,12 @@
+{
+  "enchantment.veinmining.vein_mining": "Vein Mining",
+  "key.category.veinmining.mining": "Vein Mining",
+  "key.veinmining.activate": "Activate Vein Mining",
+  "tooltip.veinmining.standing": "Crouch to stop vein mining.",
+  "tooltip.veinmining.crouching": "Crouch to vein mine.",
+  "tooltip.veinmining.key": "Hold %s to vein mine.",
+  "tooltip.veinmining.unbound": "Set Activate Vein Mining in Key Binds.",
+  "tooltip.veinmining.bound": "Hold the Vein Mining key to vein mine.",
+  "message.veinmining.unused": "Your vein mining configuration does not use key bindings.",
+  "message.veinmining.missing": "You need the %s enchantment on your tool to vein mine."
+}

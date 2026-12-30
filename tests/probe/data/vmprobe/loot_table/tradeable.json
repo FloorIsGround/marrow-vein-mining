@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:generic",
+  "random_sequence": "vmprobe:tradeable",
+  "pools": [
+    {
+      "rolls": 512,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:book",
+          "modifier": {
+            "type": "minecraft:enchant_randomly",
+            "options": "#minecraft:tradeable"
+          }
+        }
+      ]
+    }
+  ]
+}

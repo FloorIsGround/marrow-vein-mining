@@ -1,0 +1,27 @@
+namespace veinmining
+
+priv const MOD_ID: str = "vein-mining"
+priv const NS: str = "veinmining"
+priv const ENCHANTMENT: str = "veinmining:vein_mining"
+priv const KEY: str = "veinmining:activate"
+
+/// Use Minecraft's enchantment registry, item components, books, table and anvil.
+pub fn register_content(mut pack: content.ContentPackBuilder) {
+    pack.add_enchantment(NS, "vein_mining", content.EnchantmentDef {
+        id_hash: 0, name_off: 0, name_len: 0,
+        min_level: 1, max_level: 1, weight: 2,
+        min_cost_base: 15, min_cost_per_lvl: 5,
+        max_cost_base: 65, max_cost_per_lvl: 5,
+        anvil_cost: 4,
+        target_mask: content.TOOL_PICKAXE | content.TOOL_AXE | content.TOOL_SHOVEL | content.TOOL_HOE,
+        flags: 0, exclusive_group: 0,
+    })
+    pack.add_keybind(NS, "activate", "veinmining:mining", content.KeybindDef {
+        id_hash: 0, name_off: 0, name_len: 0, category_off: 0, category_len: 0,
+        default_key: 0, mod_mask: 0, context: content.KEYCTX_INGAME, key_type: content.KEYTYPE_KEYBOARD,
+    })
+}
+
+pub fn on_init() needs { marrow.Core } {
+    marrow.Core.log(.Info, "Vein Mining 0.1.0 ready")
+}
