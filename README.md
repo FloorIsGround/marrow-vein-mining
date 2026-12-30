@@ -6,6 +6,11 @@ Enchant a pickaxe, axe, shovel or hoe with **Vein Mining**. Break an ore or log 
 
 One survival break clears the vein. The iron stays put.
 
+<!-- release-gallery -->
+[Download 0.1.0](https://github.com/FloorIsGround/marrow-vein-mining/releases/tag/v0.1.0) · Install on both client and server · [Release checks](release/README.md)
+
+<!-- /release-gallery -->
+
 ## Getting started
 
 This unofficial community port of [Vein Mining 1.5.0+1.20.1](https://www.curseforge.com/minecraft/mc-mods/vein-mining/files/5481492) by Illusive Soulworks targets **Minecraft Java Edition 26.4.1** and **Marrow 0.3.26**. Install the same version on the client and server. The mod has no external mod dependencies.

@@ -1,7 +1,7 @@
 {
   "repository": "FloorIsGround/marrow-vein-mining",
   "module": "mod",
-  "name": "Vein Mining (Unofficial)",
+  "name": "Vein Mining",
   "id": "vein-mining",
   "version": "0.1.0",
   "side": "both",
@@ -10,10 +10,10 @@
   "caps": [
     "WorldRead",
     "WorldWrite",
-    "Hud",
     "Input",
-    "Net",
-    "Assets"
+    "Hud",
+    "Assets",
+    "Net"
   ],
   "license": "LGPL-3.0-or-later",
   "definitions": {
@@ -23,7 +23,7 @@
   "upstream": "https://www.curseforge.com/minecraft/mc-mods/vein-mining/files/5481492",
   "proof": "https://github.com/illusivesoulworks/veinmining/blob/b5e4fdba88be8c534cd2f2994ccdb544b8f4ef84/LICENSE",
   "upstream_license": "LGPL-3.0-or-later",
-  "source_commit": "fdfe8e2f358c88b5c9ca053855f76825198d2d88",
+  "source_commit": "1bfb1d00201fa9275e3d1aad31198ce28144eedd",
   "shots": [
     {
       "id": "hollow",
@@ -39,12 +39,12 @@
       "title": "Apply Vein Mining at an anvil. The cyan line explains how to break just one block."
     }
   ],
-  "client_checks": 374,
+  "client_checks": 147,
   "reference": "Vein Mining 1.5.0+1.20.1",
   "authors": "Illusive Soulworks (TheIllusiveC4)",
   "summary": "Enchant a pickaxe, axe, shovel or hoe to mine up to 50 connected ores or logs in one swing.",
   "use": "Break a block while standing to mine the vein. Crouch to break just one. Obtain Vein Mining at the enchanting table or apply a book at an anvil.",
-  "limit": "Drops and XP appear where each block breaks. Normal hunger and durability costs apply. Extra breaks usually preserve the last use. Block entities and unloaded chunks are skipped. The safety limit is 256 blocks, including the first.",
+  "limit": "Drops and XP stay where each block breaks. Normal hunger and durability costs apply. The chain skips block entities and unloaded chunks. Configured limits can reach 256 blocks including the first, which can cause a long tick.",
   "credit": "Illusive Soulworks created Vein Mining. This independent Blood implementation includes the original license notice and GNU license texts. Minecraft supplies the in-game resources.",
   "check": "Applying the book at an anvil cost two levels. One survival dig cleared 17 diamond ores, spent 17 durability and left the adjacent iron and stone intact."
 }
