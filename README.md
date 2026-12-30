@@ -51,6 +51,6 @@ The packager validates the source, tests it, checks both release layers, then fu
 
 ## License and credit
 
-[GNU LGPL version 3 or later](LICENSE) (`LGPL-3.0-or-later`). See [NOTICE](NOTICE), [the original notice](LICENSE-UPSTREAM.txt), [COPYING](COPYING) and [COPYING.LESSER.txt](COPYING.LESSER.txt).
+[MIT License](LICENSE) (`MIT`). See [NOTICE](NOTICE).
 
 Illusive Soulworks created [Vein Mining](https://github.com/illusivesoulworks/veinmining). FloorIsGround and contributors wrote this independent Blood implementation from documented features and isolated gameplay observations. The distribution includes no upstream binary, logo, SpectreLib, textures or sounds. Minecraft supplies the game resources shown in the unedited gameplay captures. This project is unaffiliated with Illusive Soulworks, Mojang, Microsoft and the Marrow project.

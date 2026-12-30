@@ -1,0 +1,12 @@
+Vein Mining for Marrow 0.1.1
+SPDX-License-Identifier: MIT
+
+Copyright (c) 2026 FloorIsGround and contributors
+
+Independent clean-room Blood implementation for Marrow and Minecraft 26.4.1,
+inspired by Vein Mining (Illusive Soulworks / TheIllusiveC4). Not affiliated
+with or endorsed by Illusive Soulworks, Mojang, Microsoft or MarrowMC.
+
+This distribution contains no upstream source code, binaries, SpectreLib,
+logos, textures or audio. Minecraft supplies all in-game visuals at runtime.
+Licensed under the MIT License; see LICENSE for full terms.

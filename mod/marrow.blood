@@ -1,9 +1,9 @@
 Mod {
     id: "vein-mining"
     name: "Vein Mining (Unofficial)"
-    version: "0.1.0"
+    version: "0.1.1"
     description: "Enchant a tool to mine connected ores and logs. Crouch to break a single block. Independent port of Vein Mining by Illusive Soulworks."
-    license: "LGPL-3.0-or-later"
+    license: "MIT"
     authors: ["FloorIsGround and contributors"]
     contributors: [
         Credit { name: "Illusive Soulworks", role: "Original Vein Mining author", homepage: "https://github.com/illusivesoulworks/veinmining" },

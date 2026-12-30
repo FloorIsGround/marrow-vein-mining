@@ -23,5 +23,5 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
 }
 
 pub fn on_init() needs { marrow.Core } {
-    marrow.Core.log(.Info, "Vein Mining 0.1.0 ready")
+    marrow.Core.log(.Info, "Vein Mining 0.1.1 ready")
 }
