@@ -1,0 +1,25 @@
+{
+  "layers": [
+    {
+      "kind": "code",
+      "file": "vein-mining-0.1.0.marrow",
+      "blake3": "063cef05554892718019005f88eee2705a12da90c56ab683f7457bfe1ed1ce09",
+      "size": 32390,
+      "entries": 13,
+      "sha256": "b7ee39b5672c917f29c98d6b5c8f2360ef660b09186a9f35a5cde5207603c5ca"
+    },
+    {
+      "kind": "assets",
+      "file": "vein-mining-assets-ba815162.zip",
+      "blake3": "ba8151628811ba5fa0fc42a9b07dfae63971d0280649b3e8a3338ef73f355fc0",
+      "size": 1752,
+      "entries": 6,
+      "sha256": "c6db6b410e2e57a768be3e823fde9074b642460a40bba9b600612d3d52481395"
+    }
+  ],
+  "gameplay_sha256": {
+    "hollow": "d8cf87abd0c9c148c67f7616ca3612b59ac914893df30a43ea26f0db720e248e",
+    "vein": "6282838c8e445ddf7cbdb4ec3b182d3351fe25c8b538722e0f1f6a8101b31e6f",
+    "anvil": "683ab66cc11513828a3c0a79195a5fbe66d4dc442a1bd8e06ec605505c4176c5"
+  }
+}
